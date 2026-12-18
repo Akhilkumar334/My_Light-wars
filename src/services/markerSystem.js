@@ -295,17 +295,10 @@ export function detectHumanClustersInImageData(imageData) {
 }
 
 /**
- * Detects visible opponents in the live <video> element:
- * 1) Exact ArUco visual markers mapped to opponents
- * 2) Fallback Human/Device visual detection mapped to the active opponent
+ * Detects visible ArUco markers in the live <video> element and maps them to exact opponents in the room.
+ * Only players whose unique marker ID is physically visible in the camera frame can be targeted.
  */
-export function detectOpponentsInVideo(
-  videoEl,
-  viewWidth,
-  viewHeight,
-  opponentsByMarkerId,
-  fallbackOpponent = null
-) {
+export function detectOpponentsInVideo(videoEl, viewWidth, viewHeight, opponentsByMarkerId) {
   if (
     !videoEl ||
     videoEl.readyState < 2 ||
@@ -326,155 +319,71 @@ export function detectOpponentsInVideo(
   const detected = [];
   const seenPlayerIds = new Set();
 
-  // Layer 1: Exact ArUco marker detection
   const detector = getDetector();
-  if (detector) {
-    if (!offscreenCanvas) {
-      offscreenCanvas = document.createElement('canvas');
-      offscreenCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
-    }
-    if (offscreenCanvas.width !== procW || offscreenCanvas.height !== procH) {
-      offscreenCanvas.width = procW;
-      offscreenCanvas.height = procH;
-    }
+  if (!detector) return detected;
 
-    offscreenCtx.drawImage(videoEl, 0, 0, procW, procH);
-    const imageData = offscreenCtx.getImageData(0, 0, procW, procH);
-
-    let rawMarkers = [];
-    try {
-      rawMarkers = detector.detect(imageData) || [];
-    } catch {
-      rawMarkers = [];
-    }
-
-    for (const marker of rawMarkers) {
-      const player = opponentsByMarkerId.get(marker.id);
-      if (!player || !player.alive || !player.connected) continue;
-      if (seenPlayerIds.has(player.id)) continue;
-      seenPlayerIds.add(player.id);
-
-      const screenCorners = marker.corners.map((c) =>
-        mapFramePointToViewport(c.x, c.y, procW, procH, videoW, videoH, viewWidth, viewHeight)
-      );
-
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const c of screenCorners) {
-        if (c.x < minX) minX = c.x;
-        if (c.y < minY) minY = c.y;
-        if (c.x > maxX) maxX = c.x;
-        if (c.y > maxY) maxY = c.y;
-      }
-
-      const width = Math.max(24, maxX - minX);
-      const height = Math.max(24, maxY - minY);
-      const cx = minX + width / 2;
-      const cy = minY + height / 2;
-      const bounds = { x: minX, y: minY, width, height };
-      const center = { x: cx, y: cy };
-      const rangeInfo = estimateRangeInfo(height, viewHeight);
-      const zones = buildHitZones(bounds, center);
-
-      detected.push({
-        source: 'marker',
-        markerId: marker.id,
-        playerId: player.id,
-        nickname: player.nickname,
-        hp: player.hp,
-        maxHp: player.maxHp,
-        bounds,
-        center,
-        zones,
-        ...rangeInfo,
-        detectedAt: Date.now(),
-      });
-    }
+  if (!offscreenCanvas) {
+    offscreenCanvas = document.createElement('canvas');
+    offscreenCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (offscreenCanvas.width !== procW || offscreenCanvas.height !== procH) {
+    offscreenCanvas.width = procW;
+    offscreenCanvas.height = procH;
   }
 
-  // Layer 2: Human Body / Device Detection if no ArUco markers were found
-  if (detected.length === 0 && fallbackOpponent && fallbackOpponent.alive && fallbackOpponent.connected) {
-    const hW = 160;
-    const hH = Math.max(80, Math.round(hW * aspect));
-    if (!humanCanvas) {
-      humanCanvas = document.createElement('canvas');
-      humanCtx = humanCanvas.getContext('2d', { willReadFrequently: true });
+  offscreenCtx.drawImage(videoEl, 0, 0, procW, procH);
+  const imageData = offscreenCtx.getImageData(0, 0, procW, procH);
+
+  let rawMarkers = [];
+  try {
+    rawMarkers = detector.detect(imageData) || [];
+  } catch {
+    rawMarkers = [];
+  }
+
+  for (const marker of rawMarkers) {
+    const player = opponentsByMarkerId.get(marker.id);
+    if (!player || !player.alive || !player.connected) continue;
+    if (seenPlayerIds.has(player.id)) continue;
+    seenPlayerIds.add(player.id);
+
+    const screenCorners = marker.corners.map((c) =>
+      mapFramePointToViewport(c.x, c.y, procW, procH, videoW, videoH, viewWidth, viewHeight)
+    );
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const c of screenCorners) {
+      if (c.x < minX) minX = c.x;
+      if (c.y < minY) minY = c.y;
+      if (c.x > maxX) maxX = c.x;
+      if (c.y > maxY) maxY = c.y;
     }
-    if (humanCanvas.width !== hW || humanCanvas.height !== hH) {
-      humanCanvas.width = hW;
-      humanCanvas.height = hH;
-    }
 
-    humanCtx.drawImage(videoEl, 0, 0, hW, hH);
-    const hData = humanCtx.getImageData(0, 0, hW, hH);
-    const clusters = detectHumanClustersInImageData(hData);
+    const width = Math.max(24, maxX - minX);
+    const height = Math.max(24, maxY - minY);
+    const cx = minX + width / 2;
+    const cy = minY + height / 2;
+    const bounds = { x: minX, y: minY, width, height };
+    const center = { x: cx, y: cy };
+    const rangeInfo = estimateRangeInfo(height, viewHeight);
+    const zones = buildHitZones(bounds, center);
 
-    if (clusters.length > 0) {
-      const topCluster = clusters[0];
-      const tl = mapFramePointToViewport(
-        topCluster.x,
-        topCluster.y,
-        hW,
-        hH,
-        videoW,
-        videoH,
-        viewWidth,
-        viewHeight
-      );
-      const br = mapFramePointToViewport(
-        topCluster.x + topCluster.width,
-        topCluster.y + topCluster.height,
-        hW,
-        hH,
-        videoW,
-        videoH,
-        viewWidth,
-        viewHeight
-      );
-
-      const cw = Math.max(48, br.x - tl.x);
-      const ch = Math.max(48, br.y - tl.y);
-      const cx = tl.x + cw / 2;
-
-      // Anchor chest/torso box below detected face (or on detected device)
-      const isHumanHead = topCluster.kind === 'human';
-      const torsoBounds = isHumanHead
-        ? {
-            x: cx - cw * 0.75,
-            y: br.y,
-            width: cw * 1.5,
-            height: Math.max(54, ch * 1.35),
-          }
-        : {
-            x: tl.x,
-            y: tl.y,
-            width: cw,
-            height: ch,
-          };
-
-      const torsoCenter = {
-        x: cx,
-        y: torsoBounds.y + torsoBounds.height / 2,
-      };
-      const rangeInfo = estimateRangeInfo(Math.max(ch, torsoBounds.height * 0.75), viewHeight);
-      const zones = buildHitZones(torsoBounds, torsoCenter);
-
-      detected.push({
-        source: topCluster.kind,
-        markerId: fallbackOpponent.markerId,
-        playerId: fallbackOpponent.id,
-        nickname: fallbackOpponent.nickname,
-        hp: fallbackOpponent.hp,
-        maxHp: fallbackOpponent.maxHp,
-        bounds: torsoBounds,
-        center: torsoCenter,
-        zones,
-        ...rangeInfo,
-        detectedAt: Date.now(),
-      });
-    }
+    detected.push({
+      source: 'marker',
+      markerId: marker.id,
+      playerId: player.id,
+      nickname: player.nickname,
+      hp: player.hp,
+      maxHp: player.maxHp,
+      bounds,
+      center,
+      zones,
+      ...rangeInfo,
+      detectedAt: Date.now(),
+    });
   }
 
   return detected;

@@ -45,7 +45,6 @@ export default function GameplayScreen() {
   const hitmarkerUntilRef = useRef(0);
   const lastDetectTsRef = useRef(0);
   const opponentsByMarkerRef = useRef(new Map());
-  const fallbackOpponentRef = useRef(null);
 
   // Hold-to-fire refs so interval always sees fresh authoritative player state
   const holdingFireRef = useRef(false);
@@ -71,24 +70,17 @@ export default function GameplayScreen() {
   );
   const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
   const [reloadProgress, setReloadProgress] = useState(0);
-  const [selectedOppIdx, setSelectedOppIdx] = useState(0);
-
-  const aliveOpponents = useMemo(() => {
-    if (!room?.players) return [];
-    return room.players.filter((p) => p.id !== playerId && p.alive && p.connected);
-  }, [room?.players, playerId]);
-
-  const fallbackOpponent =
-    aliveOpponents.length > 0 ? aliveOpponents[selectedOppIdx % aliveOpponents.length] : null;
-  fallbackOpponentRef.current = fallbackOpponent;
 
   const opponentsByMarkerId = useMemo(() => {
     const map = new Map();
-    for (const p of aliveOpponents) {
-      map.set(Number(p.markerId), p);
+    if (!room?.players) return map;
+    for (const p of room.players) {
+      if (p.id !== playerId && p.alive && p.connected) {
+        map.set(Number(p.markerId), p);
+      }
     }
     return map;
-  }, [aliveOpponents]);
+  }, [room?.players, playerId]);
 
   opponentsByMarkerRef.current = opponentsByMarkerId;
 
@@ -258,16 +250,10 @@ export default function GameplayScreen() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, viewW, viewH);
 
-      // Run ArUco + Human/Device detection at ~12 FPS (~85ms)
+      // Run ArUco marker detection at ~12 FPS (~85ms)
       if (now - lastDetectTsRef.current >= 85 && video && video.readyState >= 2) {
         lastDetectTsRef.current = now;
-        const fresh = detectOpponentsInVideo(
-          video,
-          viewW,
-          viewH,
-          opponentsByMarkerRef.current,
-          fallbackOpponentRef.current
-        );
+        const fresh = detectOpponentsInVideo(video, viewW, viewH, opponentsByMarkerRef.current);
         const ts = Date.now();
         for (const t of fresh) {
           lastSeenMapRef.current.set(t.playerId, t);
@@ -291,45 +277,16 @@ export default function GameplayScreen() {
       const lockedMatch = findTargetAtPoint(detectedRef.current, aimX, aimY);
       lockedMatchRef.current = lockedMatch;
 
-      // 1. Draw detected opponent hit zones (Head 50, Body 25, Low 15), range, & HP
+      // 1. Draw clean opponent tag + HP bar (no intrusive colored zone boxes)
       for (const target of detectedRef.current) {
         const isTargetLocked = lockedMatch?.target.playerId === target.playerId;
 
-        const zoneStyles = [
-          ['head', target.zones.head, '#facc15', 'HEAD 50'],
-          ['middle', target.zones.middle, '#00f0ff', 'BODY 25'],
-          ['bottom', target.zones.bottom, '#38bdf8', 'LOW 15'],
-        ];
-
-        for (const [zoneKey, box, baseColor, zoneText] of zoneStyles) {
-          const isZoneLocked = isTargetLocked && lockedMatch.hitZone === zoneKey;
-          const color = isZoneLocked ? '#ff2e54' : baseColor;
-
-          ctx.save();
-          ctx.strokeStyle = color;
-          ctx.globalAlpha = isZoneLocked ? 0.95 : 0.48;
-          ctx.lineWidth = isZoneLocked ? 2.5 : 1.25;
-          if (isZoneLocked) {
-            ctx.fillStyle = 'rgba(255, 46, 84, 0.16)';
-            ctx.fillRect(box.x, box.y, box.width, box.height);
-          }
-          ctx.strokeRect(box.x, box.y, box.width, box.height);
-
-          ctx.font = '700 9px Inter, sans-serif';
-          ctx.fillStyle = color;
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'top';
-          ctx.fillText(zoneText, box.x + 4, box.y + 3);
-          ctx.restore();
-        }
-
-        // Opponent tag + Range + HP bar above head zone
-        const label = `${target.nickname} • ${target.rangeMeters}m (${target.rangeTier}) • ${target.hp} HP`;
+        const label = `${target.nickname} • ${target.rangeMeters}m • ${target.hp} HP`;
         ctx.save();
         ctx.font = '700 11px Inter, sans-serif';
         const textW = ctx.measureText(label).width + 16;
         const pillX = Math.max(8, Math.min(viewW - textW - 8, target.center.x - textW / 2));
-        const pillY = Math.max(46, target.zones.head.y - 28);
+        const pillY = Math.max(46, target.bounds.y - 30);
 
         ctx.fillStyle = 'rgba(4, 7, 18, 0.85)';
         ctx.fillRect(pillX, pillY, textW, 22);
@@ -713,16 +670,6 @@ export default function GameplayScreen() {
               >
                 ID #{currentPlayer?.markerId}
               </button>
-              {aliveOpponents.length > 1 && fallbackOpponent && (
-                <button
-                  type="button"
-                  className="hud-pill"
-                  onClick={() => setSelectedOppIdx((i) => (i + 1) % aliveOpponents.length)}
-                  title="Cycle Human-Vision Target"
-                >
-                  Target: {fallbackOpponent.nickname}
-                </button>
-              )}
               {availableCameras.length > 1 && (
                 <button type="button" className="hud-pill" onClick={switchCamera}>
                   Flip Cam
