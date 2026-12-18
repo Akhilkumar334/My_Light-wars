@@ -29,9 +29,9 @@ export default function LobbyScreen() {
   const [draftConfig, setDraftConfig] = useState({
     maxPlayers: 8,
     matchDurationSec: 300,
-    damagePerShot: 20,
+    damagePerShot: 25,
     startingHp: 100,
-    ammoCapacity: 30,
+    ammoCapacity: 25,
   });
 
   const handleCreate = async (e) => {
@@ -270,35 +270,36 @@ export default function LobbyScreen() {
               </div>
 
               <div>
-                <label className="field-label">Damage / Shot</label>
-                <select
-                  className="input-field"
-                  disabled={!isHost}
-                  value={room.config.damagePerShot}
-                  onChange={(e) => handleConfigChange('damagePerShot', e.target.value)}
-                >
-                  {[10, 20, 25, 34, 50].map((dmg) => (
-                    <option key={dmg} value={dmg}>
-                      {dmg} DMG
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label className="field-label">Magazine Capacity</label>
+                <label className="field-label">Magazine Size</label>
                 <select
                   className="input-field"
                   disabled={!isHost}
                   value={room.config.ammoCapacity}
                   onChange={(e) => handleConfigChange('ammoCapacity', e.target.value)}
                 >
-                  {[15, 20, 30, 45, 60].map((ammo) => (
+                  {[15, 20, 25, 30, 50].map((ammo) => (
                     <option key={ammo} value={ammo}>
-                      {ammo} Shots (2s Reload)
+                      {ammo} Bullets / Mag (Auto-Reload)
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div style={{ gridColumn: '1 / -1' }}>
+                <div className="field-label">Hit Zone & Range Damage</div>
+                <div
+                  className="input-field"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    fontSize: '0.82rem',
+                    color: 'var(--neon-cyan)',
+                  }}
+                >
+                  <span>Low: 15 • Body: 25 • Headshot: 50</span>
+                  <span style={{ color: 'var(--text-muted)' }}>Range Scaled</span>
+                </div>
               </div>
             </div>
           </div>
@@ -470,24 +471,7 @@ export default function LobbyScreen() {
               </div>
 
               <div>
-                <label className="field-label">Damage / Shot</label>
-                <select
-                  className="input-field"
-                  value={draftConfig.damagePerShot}
-                  onChange={(e) =>
-                    setDraftConfig((c) => ({ ...c, damagePerShot: Number(e.target.value) }))
-                  }
-                >
-                  {[10, 20, 25, 34, 50].map((dmg) => (
-                    <option key={dmg} value={dmg}>
-                      {dmg} DMG
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label className="field-label">Ammo Capacity</label>
+                <label className="field-label">Magazine Size</label>
                 <select
                   className="input-field"
                   value={draftConfig.ammoCapacity}
@@ -495,12 +479,29 @@ export default function LobbyScreen() {
                     setDraftConfig((c) => ({ ...c, ammoCapacity: Number(e.target.value) }))
                   }
                 >
-                  {[15, 20, 30, 45, 60].map((ammo) => (
+                  {[15, 20, 25, 30, 50].map((ammo) => (
                     <option key={ammo} value={ammo}>
-                      {ammo} Bullets
+                      {ammo} Bullets (Auto-Reload)
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div style={{ gridColumn: '1 / -1' }}>
+                <div className="field-label">Hit Zone & Range Damage</div>
+                <div
+                  className="input-field"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    fontSize: '0.82rem',
+                    color: 'var(--neon-cyan)',
+                  }}
+                >
+                  <span>Low: 15 • Body: 25 • Headshot: 50</span>
+                  <span style={{ color: 'var(--text-muted)' }}>Range Scaled</span>
+                </div>
               </div>
             </div>
 

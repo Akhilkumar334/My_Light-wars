@@ -1,5 +1,11 @@
 import crypto from 'node:crypto';
-import { DEFAULT_CONFIG, MARKER_POOL, SERVER_LIMITS } from './constants.js';
+import {
+  DEFAULT_CONFIG,
+  HIT_ZONE_DAMAGE,
+  MARKER_POOL,
+  RANGE_TIERS,
+  SERVER_LIMITS,
+} from './constants.js';
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -54,6 +60,7 @@ export class GameManager {
       maxHp: p.maxHp,
       ammo: p.ammo,
       maxAmmo: p.maxAmmo,
+      magazineNumber: p.magazineNumber,
       kills: p.kills,
       deaths: p.deaths,
       damageDealt: p.damageDealt,
@@ -99,6 +106,7 @@ export class GameManager {
       maxHp: config.startingHp,
       ammo: config.ammoCapacity,
       maxAmmo: config.ammoCapacity,
+      magazineNumber: 1,
       kills: 0,
       deaths: 0,
       damageDealt: 0,
@@ -396,6 +404,7 @@ export class GameManager {
       p.maxHp = room.config.startingHp;
       p.ammo = room.config.ammoCapacity;
       p.maxAmmo = room.config.ammoCapacity;
+      p.magazineNumber = 1;
       p.kills = 0;
       p.deaths = 0;
       p.damageDealt = 0;
@@ -429,6 +438,44 @@ export class GameManager {
     return { ok: true, room: serialized };
   }
 
+  computeShotDamage(hitZone, rangeMeters) {
+    const zone = Object.prototype.hasOwnProperty.call(HIT_ZONE_DAMAGE, hitZone)
+      ? hitZone
+      : 'middle';
+    const baseDamage = HIT_ZONE_DAMAGE[zone];
+    const parsedRange = Number(rangeMeters);
+    const safeRange = Number.isFinite(parsedRange)
+      ? Math.min(25, Math.max(0.5, Math.round(parsedRange * 10) / 10))
+      : 2.0;
+
+    const tier =
+      RANGE_TIERS.find((t) => safeRange <= t.maxMeters) || RANGE_TIERS[RANGE_TIERS.length - 1];
+    const damage = Math.max(1, Math.round(baseDamage * tier.multiplier));
+
+    return {
+      damage,
+      hitZone: zone,
+      rangeMeters: safeRange,
+      rangeTier: tier.label,
+    };
+  }
+
+  beginReload(room, player) {
+    player.reloading = true;
+    player.reloadEndTime = Date.now() + room.config.reloadDurationMs;
+
+    if (player.reloadTimer) clearTimeout(player.reloadTimer);
+    player.reloadTimer = setTimeout(() => {
+      player.reloadTimer = null;
+      if (room.status !== 'playing' || !player.alive) return;
+      player.ammo = player.maxAmmo;
+      player.magazineNumber += 1;
+      player.reloading = false;
+      player.reloadEndTime = 0;
+      this.broadcastRoomState(room);
+    }, room.config.reloadDurationMs);
+  }
+
   handleShoot(socket, payload = {}) {
     const session = this.socketToSession.get(socket.id);
     if (!session) return { ok: false, error: 'Not in a room.' };
@@ -450,6 +497,7 @@ export class GameManager {
       shooter.reloading = false;
       shooter.reloadEndTime = 0;
       shooter.ammo = shooter.maxAmmo;
+      shooter.magazineNumber += 1;
     }
 
     if (shooter.reloading) {
@@ -473,7 +521,11 @@ export class GameManager {
     }
 
     if (shooter.ammo <= 0) {
-      return { ok: false, error: 'Out of ammunition. Reload required.' };
+      if (room.config.autoReload !== false) {
+        this.beginReload(room, shooter);
+        this.broadcastRoomState(room);
+      }
+      return { ok: false, error: 'Magazine empty. Auto-reloading...' };
     }
 
     shooter.ammo -= 1;
@@ -496,9 +548,9 @@ export class GameManager {
 
     let hitResult = null;
     if (target && target.id !== shooter.id && target.alive && target.connected) {
-      const damage = room.config.damagePerShot;
-      const actualDamage = Math.min(target.hp, damage);
-      target.hp = Math.max(0, target.hp - damage);
+      const shotCalc = this.computeShotDamage(payload.hitZone, payload.rangeMeters);
+      const actualDamage = Math.min(target.hp, shotCalc.damage);
+      target.hp = Math.max(0, target.hp - shotCalc.damage);
       shooter.shotsHit += 1;
       shooter.damageDealt += actualDamage;
 
@@ -521,6 +573,9 @@ export class GameManager {
         targetId: target.id,
         targetNickname: target.nickname,
         damage: actualDamage,
+        hitZone: shotCalc.hitZone,
+        rangeMeters: shotCalc.rangeMeters,
+        rangeTier: shotCalc.rangeTier,
         targetHp: target.hp,
         targetMaxHp: target.maxHp,
         eliminated,
@@ -532,6 +587,9 @@ export class GameManager {
         attackerId: shooter.id,
         attackerNickname: shooter.nickname,
         damage: actualDamage,
+        hitZone: shotCalc.hitZone,
+        rangeMeters: shotCalc.rangeMeters,
+        rangeTier: shotCalc.rangeTier,
         hp: target.hp,
         maxHp: target.maxHp,
       });
@@ -547,6 +605,13 @@ export class GameManager {
       }
     }
 
+    // Automatically trigger reload when magazine hits 0
+    let autoReloading = false;
+    if (shooter.ammo === 0 && shooter.alive && room.config.autoReload !== false) {
+      this.beginReload(room, shooter);
+      autoReloading = true;
+    }
+
     this.broadcastRoomState(room);
 
     if (hitResult?.eliminated) {
@@ -556,6 +621,8 @@ export class GameManager {
     return {
       ok: true,
       ammo: shooter.ammo,
+      magazineNumber: shooter.magazineNumber,
+      autoReloading,
       hit: hitResult,
     };
   }
@@ -582,19 +649,7 @@ export class GameManager {
       return { ok: false, error: 'Magazine is already full.' };
     }
 
-    player.reloading = true;
-    player.reloadEndTime = Date.now() + room.config.reloadDurationMs;
-
-    if (player.reloadTimer) clearTimeout(player.reloadTimer);
-    player.reloadTimer = setTimeout(() => {
-      player.reloadTimer = null;
-      if (room.status !== 'playing' || !player.alive) return;
-      player.ammo = player.maxAmmo;
-      player.reloading = false;
-      player.reloadEndTime = 0;
-      this.broadcastRoomState(room);
-    }, room.config.reloadDurationMs);
-
+    this.beginReload(room, player);
     this.broadcastRoomState(room);
     return { ok: true, reloadDurationMs: room.config.reloadDurationMs };
   }
@@ -681,6 +736,7 @@ export class GameManager {
         p.maxHp = room.config.startingHp;
         p.ammo = room.config.ammoCapacity;
         p.maxAmmo = room.config.ammoCapacity;
+        p.magazineNumber = 1;
         p.kills = 0;
         p.deaths = 0;
         p.damageDealt = 0;

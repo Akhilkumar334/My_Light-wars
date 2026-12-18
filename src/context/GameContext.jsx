@@ -368,13 +368,22 @@ export function GameProvider({ children }) {
     return await socketService.emitAck('start-game');
   }, []);
 
-  const shoot = useCallback(async ({ targetPlayerId = null, markerId = null, shotId }) => {
-    return await socketService.emitAck('player-shoot', {
-      targetPlayerId,
-      markerId,
-      shotId,
-    });
-  }, []);
+  const shoot = useCallback(
+    async ({ targetPlayerId = null, markerId = null, hitZone = null, rangeMeters = null, shotId }) => {
+      const res = await socketService.emitAck('player-shoot', {
+        targetPlayerId,
+        markerId,
+        hitZone,
+        rangeMeters,
+        shotId,
+      });
+      if (res?.autoReloading) {
+        soundEngine.playReload();
+      }
+      return res;
+    },
+    []
+  );
 
   const reload = useCallback(async () => {
     soundEngine.playReload();

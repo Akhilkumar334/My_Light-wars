@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { buildHitZones, estimateRangeInfo, findTargetAtPoint } from '../src/services/markerSystem.js';
 
 function loadArucoGlobals() {
   const cvCode = fs.readFileSync(path.resolve('public/vendor/cv.js'), 'utf8');
@@ -22,19 +23,16 @@ test('ARUCO_MIP_36h12 generates and detects unique player markers from RGBA fram
 
   for (const markerId of [1, 2, 7, 15]) {
     const svg = dict.generateSVG(markerId);
-    // Extract rects from SVG (8x8 grid with black cells)
     const sizeMatch = svg.match(/viewBox="0 0 (\d+) (\d+)"/);
     assert.ok(sizeMatch, 'SVG should have viewBox');
-    const gridN = Number(sizeMatch[1]); // 8
+    const gridN = Number(sizeMatch[1]);
 
-    // Rasterize onto a 200x200 RGBA canvas with generous white border
     const imgSize = 200;
     const cellPx = 16;
     const origin = (imgSize - gridN * cellPx) / 2;
     const data = new Uint8ClampedArray(imgSize * imgSize * 4);
-    data.fill(255); // white background
+    data.fill(255);
 
-    // Draw black border + black cells from <rect ... fill="black"/>
     const rectRegex = /<rect[^>]*x="(\d+)"[^>]*y="(\d+)"[^>]*width="(\d+)"[^>]*height="(\d+)"[^>]*fill="([^"]+)"/g;
     let m;
     while ((m = rectRegex.exec(svg)) !== null) {
@@ -64,4 +62,36 @@ test('ARUCO_MIP_36h12 generates and detects unique player markers from RGBA fram
     assert.ok(detected.length >= 1, `Expected marker #${markerId} to be detected`);
     assert.equal(detected[0].id, markerId, `Detected ID should match #${markerId}`);
   }
+});
+
+test('Hit zone projection and range scaling compute Head (50), Body (25), and Bottom (15)', () => {
+  const bounds = { x: 370, y: 150, width: 80, height: 80 };
+  const center = { x: 410, y: 190 };
+  const zones = buildHitZones(bounds, center);
+  const closeRange = estimateRangeInfo(80, 390); // ~2.2m CLOSE (1.0x)
+  assert.equal(closeRange.rangeTier, 'CLOSE');
+  assert.equal(closeRange.multiplier, 1.0);
+
+  const target = {
+    playerId: 'p2',
+    markerId: 2,
+    nickname: 'Bravo',
+    zones,
+    ...closeRange,
+  };
+
+  // Aim in head zone
+  const headHit = findTargetAtPoint([target], center.x, zones.head.y + 10);
+  assert.equal(headHit.hitZone, 'head');
+  assert.equal(headHit.estimatedDamage, 50);
+
+  // Aim in middle/body zone
+  const midHit = findTargetAtPoint([target], center.x, zones.middle.y + 20);
+  assert.equal(midHit.hitZone, 'middle');
+  assert.equal(midHit.estimatedDamage, 25);
+
+  // Aim in bottom zone
+  const botHit = findTargetAtPoint([target], center.x, zones.bottom.y + 25);
+  assert.equal(botHit.hitZone, 'bottom');
+  assert.equal(botHit.estimatedDamage, 15);
 });

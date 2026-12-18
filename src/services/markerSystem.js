@@ -1,9 +1,15 @@
 // Modular Visual Marker Generation & Detection System
 // Uses js-aruco2 (ARUCO_MIP_36h12 dictionary) over Canvas 2D ImageData.
-// Designed so another CV tracker (e.g., WebWorker / TensorFlow / AprilTag) can swap in cleanly.
+// Estimates opponent range and projects Head (50), Middle (25), and Bottom (15) hit zones.
 
 const DICTIONARY_NAME = 'ARUCO_MIP_36h12';
-const MAX_DETECTION_WIDTH = 360; // Balanced for fast CPU detection on low-end Android phones
+const MAX_DETECTION_WIDTH = 440; // Sharp enough for horizontal range detection while fast on Android
+
+const ZONE_BASE_DAMAGE = {
+  head: 50,
+  middle: 25,
+  bottom: 15,
+};
 
 let cachedDetector = null;
 let cachedDictionary = null;
@@ -54,7 +60,6 @@ export function generateMarkerSVG(markerId) {
   }
 
   const rawSvg = dict.generateSVG(safeId);
-  // Wrap or pad the generated SVG with a generous white quiet zone for camera detection
   const innerMatch = rawSvg.match(/<svg[^>]*viewBox="0 0 (\d+) (\d+)"[^>]*>([\s\S]*)<\/svg>/i);
   if (!innerMatch) return rawSvg;
 
@@ -78,11 +83,9 @@ export function mapFramePointToViewport(px, py, procW, procH, videoW, videoH, vi
     return { x: px, y: py };
   }
 
-  // First map processed canvas coords back to native video coords
   const vx = (px / procW) * videoW;
   const vy = (py / procH) * videoH;
 
-  // object-fit: cover uses the larger scale ratio so video covers viewport
   const scale = Math.max(viewW / videoW, viewH / videoH);
   const renderedW = videoW * scale;
   const renderedH = videoH * scale;
@@ -95,9 +98,67 @@ export function mapFramePointToViewport(px, py, procW, procH, videoW, videoH, vi
   };
 }
 
+export function estimateRangeInfo(markerHeightPx, viewHeightPx) {
+  const safeViewH = Math.max(240, viewHeightPx || 400);
+  const ratio = Math.max(0.02, markerHeightPx / safeViewH);
+  const rawMeters = 0.45 / ratio;
+  const rangeMeters = Math.min(20, Math.max(0.5, Math.round(rawMeters * 10) / 10));
+
+  if (rangeMeters <= 2.5) {
+    return { rangeMeters, multiplier: 1.0, rangeTier: 'CLOSE' };
+  }
+  if (rangeMeters <= 5.5) {
+    return { rangeMeters, multiplier: 0.8, rangeTier: 'MID' };
+  }
+  return { rangeMeters, multiplier: 0.6, rangeTier: 'FAR' };
+}
+
+export function buildHitZones(bounds, center) {
+  const { y, width, height } = bounds;
+  const cx = center.x;
+
+  const headW = Math.max(40, width * 0.92);
+  const bodyW = Math.max(54, width * 1.38);
+
+  const headTop = y - height * 1.15;
+  const headHeight = Math.max(28, height * 1.0);
+
+  const midTop = headTop + headHeight;
+  const midHeight = Math.max(32, height * 1.2);
+
+  const botTop = midTop + midHeight;
+  const botHeight = Math.max(34, height * 1.3);
+
+  return {
+    head: {
+      x: cx - headW / 2,
+      y: headTop,
+      width: headW,
+      height: headHeight,
+      label: 'HEAD',
+      baseDamage: ZONE_BASE_DAMAGE.head,
+    },
+    middle: {
+      x: cx - bodyW / 2,
+      y: midTop,
+      width: bodyW,
+      height: midHeight,
+      label: 'BODY',
+      baseDamage: ZONE_BASE_DAMAGE.middle,
+    },
+    bottom: {
+      x: cx - bodyW / 2,
+      y: botTop,
+      width: bodyW,
+      height: botHeight,
+      label: 'LOW',
+      baseDamage: ZONE_BASE_DAMAGE.bottom,
+    },
+  };
+}
+
 /**
  * Detects visible ArUco markers in the live <video> element and maps them to opponents.
- * Returns an array of detected target descriptors in screen coordinates.
  */
 export function detectOpponentsInVideo(videoEl, viewWidth, viewHeight, opponentsByMarkerId) {
   const detector = getDetector();
@@ -166,6 +227,10 @@ export function detectOpponentsInVideo(videoEl, viewWidth, viewHeight, opponents
     const height = Math.max(24, maxY - minY);
     const cx = minX + width / 2;
     const cy = minY + height / 2;
+    const bounds = { x: minX, y: minY, width, height };
+    const center = { x: cx, y: cy };
+    const rangeInfo = estimateRangeInfo(height, viewHeight);
+    const zones = buildHitZones(bounds, center);
 
     detected.push({
       markerId: marker.id,
@@ -174,8 +239,10 @@ export function detectOpponentsInVideo(videoEl, viewWidth, viewHeight, opponents
       hp: player.hp,
       maxHp: player.maxHp,
       corners: screenCorners,
-      bounds: { x: minX, y: minY, width, height },
-      center: { x: cx, y: cy },
+      bounds,
+      center,
+      zones,
+      ...rangeInfo,
       detectedAt: Date.now(),
     });
   }
@@ -184,33 +251,46 @@ export function detectOpponentsInVideo(videoEl, viewWidth, viewHeight, opponents
 }
 
 /**
- * Checks whether an aim point (crosshair) hits/locks onto a detected opponent box.
- * Uses a slight padding margin for mobile ergonomics without fabricating invisible targets.
+ * Checks whether an aim point (crosshair) lands in a detected opponent's Head, Middle, or Bottom zone.
+ * Returns { target, hitZone, rangeMeters, rangeTier, multiplier, estimatedDamage } or null.
  */
 export function findTargetAtPoint(detectedTargets, aimX, aimY) {
-  let best = null;
+  let bestMatch = null;
   let bestDist = Infinity;
 
   for (const target of detectedTargets) {
-    const { x, y, width, height } = target.bounds;
-    const padX = Math.max(22, width * 0.35);
-    const padY = Math.max(22, height * 0.35);
+    const zoneEntries = [
+      ['head', target.zones.head],
+      ['middle', target.zones.middle],
+      ['bottom', target.zones.bottom],
+    ];
 
-    if (
-      aimX >= x - padX &&
-      aimX <= x + width + padX &&
-      aimY >= y - padY &&
-      aimY <= y + height + padY
-    ) {
-      const dx = aimX - target.center.x;
-      const dy = aimY - target.center.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = target;
+    for (const [zoneName, box] of zoneEntries) {
+      const padX = 12;
+      const padY = 6;
+      if (
+        aimX >= box.x - padX &&
+        aimX <= box.x + box.width + padX &&
+        aimY >= box.y - padY &&
+        aimY <= box.y + box.height + padY
+      ) {
+        const boxCenterX = box.x + box.width / 2;
+        const boxCenterY = box.y + box.height / 2;
+        const dist = Math.hypot(aimX - boxCenterX, aimY - boxCenterY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestMatch = {
+            target,
+            hitZone: zoneName,
+            rangeMeters: target.rangeMeters,
+            rangeTier: target.rangeTier,
+            multiplier: target.multiplier,
+            estimatedDamage: Math.max(1, Math.round(box.baseDamage * target.multiplier)),
+          };
+        }
       }
     }
   }
 
-  return best;
+  return bestMatch;
 }

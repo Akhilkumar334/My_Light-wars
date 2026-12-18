@@ -67,8 +67,8 @@ async function createMobilePage(cdp, url) {
   await cdp.send(
     'Emulation.setDeviceMetricsOverride',
     {
-      width: 390,
-      height: 844,
+      width: 844,
+      height: 390,
       deviceScaleFactor: 2,
       mobile: true,
     },
@@ -255,11 +255,12 @@ async function run() {
     await p1.clickButtonByText('Enter Arena');
     await p2.clickButtonByText('Enter Arena');
 
-    // 5. Verify Gameplay Screen HUD & Camera
+    // 5. Verify Gameplay Screen HUD & Camera in Horizontal Landscape (25-round mag)
     await p1.waitForText('SHIELD / HP');
-    await p1.waitForText('30 / 30');
+    await p1.waitForText('25 / 25');
+    await p1.waitForText('MAG #1');
     await p2.waitForText('SHIELD / HP');
-    await p2.waitForText('30 / 30');
+    await p2.waitForText('25 / 25');
 
     let p1VideoReady = false;
     for (let i = 0; i < 25; i++) {
@@ -272,14 +273,28 @@ async function run() {
     }
     assert.equal(p1VideoReady, true, 'Gameplay live video background should be active');
 
-    // 6. Fire weapon in Player 1 -> ammo decrements 30 -> 29
-    await p1.clickButtonByText('FIRE');
-    await p1.waitForText('29 / 30');
+    // 6. Hold FIRE button continuously for ~620ms -> shoots multiple rounds automatically
+    await p1.evalJs(`(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find(b => b.innerText.trim() === 'FIRE');
+      btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    })()`);
+    await wait(620);
+    await p1.evalJs(`(() => {
+      const btn = Array.from(document.querySelectorAll('button')).find(b => b.innerText.trim() === 'FIRE');
+      btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    })()`);
+    await wait(150);
 
-    // Reload -> wait -> restored to 30 / 30
+    const ammoAfterHold = await p1.evalJs(
+      'Number(document.querySelector(".ammo-count")?.innerText?.split("/")[0]?.trim())'
+    );
+    assert.ok(ammoAfterHold <= 23, `Holding FIRE should fire multiple rounds (got ${ammoAfterHold}/25)`);
+
+    // Reload -> wait -> restored to 25 / 25 (MAG #2)
     await p1.clickButtonByText('RELOAD');
-    await p1.waitForText('RELOADING');
-    await p1.waitForText('30 / 30', 5000);
+    await p1.waitForText('AUTO-RELOADING');
+    await p1.waitForText('25 / 25', 5000);
+    await p1.waitForText('MAG #2');
 
     // 7. Player 2 exits match -> Player 1 wins!
     await p2.clickButtonByText('Exit');

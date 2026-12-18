@@ -15,35 +15,35 @@ export default function HowToPlayModal({ onClose }) {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: '0.9rem', lineHeight: 1.5 }}>
           <div className="glass-card" style={{ padding: 12 }}>
-            <strong style={{ color: 'var(--neon-cyan)' }}>1. Create or Join a Room</strong>
+            <strong style={{ color: 'var(--neon-cyan)' }}>1. Hold Your Phone Horizontally</strong>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)' }}>
-              One player creates a multiplayer room and shares the 6-character code. Up to 8 players
-              (configurable) join with their nicknames.
+              Light Wars plays in horizontal landscape mode for wide enemy detection and two-thumb
+              combat controls.
             </p>
           </div>
 
           <div className="glass-card" style={{ padding: 12 }}>
             <strong style={{ color: 'var(--neon-purple)' }}>2. Equip Your Visual Marker</strong>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)' }}>
-              Each player gets a unique high-contrast ArUco marker ID. Print it, tape it to your
-              shirt/chest, or display it on another screen so opponents’ cameras can detect you.
+              Each player gets a unique ArUco marker ID. Print or wear it on your chest (or display
+              it on a device) so opponent cameras detect you and estimate distance.
             </p>
           </div>
 
           <div className="glass-card" style={{ padding: 12 }}>
-            <strong style={{ color: 'var(--neon-blue)' }}>3. Aim & Lock Targets</strong>
+            <strong style={{ color: 'var(--neon-blue)' }}>3. Aim Zones & Range Damage</strong>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)' }}>
-              Allow rear camera access (camera video stays strictly on your device). Point your
-              camera at an opponent’s marker to highlight them, then line up the crosshair or tap
-              their detected marker box to lock aim.
+              Damage depends on where your shot lands and target distance:
+              <br />• <strong>Headshot:</strong> 50 DMG • <strong>Body:</strong> 25 DMG •{' '}
+              <strong>Bottom:</strong> 15 DMG (100% close, 80% mid, 60% far).
             </p>
           </div>
 
           <div className="glass-card" style={{ padding: 12 }}>
-            <strong style={{ color: 'var(--healthy)' }}>4. Fire, Reload & Survive</strong>
+            <strong style={{ color: 'var(--healthy)' }}>4. Hold FIRE & 25-Bullet Magazines</strong>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)' }}>
-              Tap <strong>FIRE</strong> to shoot laser pulses and <strong>RELOAD</strong> when ammo
-              runs low. Every shot and hit is verified by the server. Last surviving player wins!
+              Hold <strong>FIRE</strong> to shoot continuously! Each magazine holds 25 bullets and
+              automatically reloads when empty.
             </p>
           </div>
         </div>

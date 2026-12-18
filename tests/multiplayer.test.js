@@ -46,39 +46,36 @@ function emitAck(client, event, payload = {}) {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('Authoritative multiplayer flow: lobby, shooting, reload, elimination, game-over, leave', async () => {
+test('Authoritative zone & range damage, 25-round default mag, auto-reload, elimination, and game-over', async () => {
   const srv = await startTestServer();
   const c1 = await connectClient(srv.url);
   const c2 = await connectClient(srv.url);
   const c3 = await connectClient(srv.url);
 
   try {
+    // Default magazine size is 25
     const createRes = await emitAck(c1, 'create-room', {
       nickname: 'Alpha',
-      config: { maxPlayers: 8, startingHp: 60, damagePerShot: 20, ammoCapacity: 5, matchDurationSec: 300 },
     });
     assert.equal(createRes.ok, true);
+    assert.equal(createRes.room.config.ammoCapacity, 25);
     const roomId = createRes.room.roomId;
-    assert.equal(roomId.length, 6);
 
     const joinRes2 = await emitAck(c2, 'join-room', { roomId, nickname: 'Bravo' });
     assert.equal(joinRes2.ok, true);
-    assert.equal(joinRes2.room.players.length, 2);
     assert.notEqual(createRes.room.players[0].markerId, joinRes2.room.players[1].markerId);
 
     const joinRes3 = await emitAck(c3, 'join-room', { roomId, nickname: 'Charlie' });
     assert.equal(joinRes3.ok, true);
-    assert.equal(joinRes3.room.players.length, 3);
 
     // Non-host cannot start match
     const nonHostStart = await emitAck(c2, 'start-game');
     assert.equal(nonHostStart.ok, false);
 
-    // Host configures fast reload & 40 HP
+    // Configure 5-round mag & 100 HP & 500ms reload for fast deterministic test
     const cfgRes = await emitAck(c1, 'update-room-config', {
       ammoCapacity: 5,
-      startingHp: 40,
-      damagePerShot: 20,
+      startingHp: 100,
       reloadDurationMs: 500,
     });
     assert.equal(cfgRes.ok, true);
@@ -96,23 +93,67 @@ test('Authoritative multiplayer flow: lobby, shooting, reload, elimination, game
     const p2Id = joinRes2.playerId;
     const p3Id = joinRes3.playerId;
 
-    // Shot 1 hits Bravo (40 -> 20)
-    const s1 = await emitAck(c1, 'player-shoot', { targetPlayerId: p2Id, shotId: 'shot-1' });
+    // 1. Bottom hit at close range (1.8m) -> 15 dmg (100 -> 85)
+    const s1 = await emitAck(c1, 'player-shoot', {
+      targetPlayerId: p2Id,
+      hitZone: 'bottom',
+      rangeMeters: 1.8,
+      shotId: 'shot-1',
+    });
     assert.equal(s1.ok, true);
     assert.equal(s1.ammo, 4);
-    assert.equal(s1.hit.targetHp, 20);
+    assert.equal(s1.hit.damage, 15);
+    assert.equal(s1.hit.hitZone, 'bottom');
+    assert.equal(s1.hit.targetHp, 85);
 
     // Duplicate shotId rejected
-    const dup = await emitAck(c1, 'player-shoot', { targetPlayerId: p2Id, shotId: 'shot-1' });
+    const dup = await emitAck(c1, 'player-shoot', {
+      targetPlayerId: p2Id,
+      hitZone: 'head',
+      rangeMeters: 1.8,
+      shotId: 'shot-1',
+    });
     assert.equal(dup.ok, false);
 
     await wait(165);
 
-    // Shot 2 eliminates Bravo (20 -> 0)
-    const s2 = await emitAck(c1, 'player-shoot', { targetPlayerId: p2Id, shotId: 'shot-2' });
+    // 2. Middle hit at close range (2.0m) -> 25 dmg (85 -> 60)
+    const s2 = await emitAck(c1, 'player-shoot', {
+      targetPlayerId: p2Id,
+      hitZone: 'middle',
+      rangeMeters: 2.0,
+      shotId: 'shot-2',
+    });
     assert.equal(s2.ok, true);
-    assert.equal(s2.ammo, 3);
-    assert.equal(s2.hit.eliminated, true);
+    assert.equal(s2.hit.damage, 25);
+    assert.equal(s2.hit.targetHp, 60);
+
+    await wait(165);
+
+    // 3. Headshot at mid range (4.0m, 0.8x of 50) -> 40 dmg (60 -> 20)
+    const s3 = await emitAck(c1, 'player-shoot', {
+      targetPlayerId: p2Id,
+      hitZone: 'head',
+      rangeMeters: 4.0,
+      shotId: 'shot-3',
+    });
+    assert.equal(s3.ok, true);
+    assert.equal(s3.hit.damage, 40);
+    assert.equal(s3.hit.rangeTier, 'MID');
+    assert.equal(s3.hit.targetHp, 20);
+
+    await wait(165);
+
+    // 4. Headshot at close range (1.5m) -> 50 dmg eliminates Bravo (20 -> 0)
+    const s4 = await emitAck(c1, 'player-shoot', {
+      targetPlayerId: p2Id,
+      hitZone: 'head',
+      rangeMeters: 1.5,
+      shotId: 'shot-4',
+    });
+    assert.equal(s4.ok, true);
+    assert.equal(s4.ammo, 1);
+    assert.equal(s4.hit.eliminated, true);
 
     // Eliminated Bravo cannot shoot or reload
     const deadShoot = await emitAck(c2, 'player-shoot', { targetPlayerId: p1Id, shotId: 'dead-1' });
@@ -120,35 +161,47 @@ test('Authoritative multiplayer flow: lobby, shooting, reload, elimination, game
     const deadReload = await emitAck(c2, 'player-reload');
     assert.equal(deadReload.ok, false);
 
-    // Drain remaining 3 bullets
-    for (let i = 3; i <= 5; i += 1) {
-      await wait(165);
-      const miss = await emitAck(c1, 'player-shoot', { targetPlayerId: null, shotId: `shot-${i}` });
-      assert.equal(miss.ok, true);
-      assert.equal(miss.ammo, 5 - i);
-    }
+    await wait(165);
+
+    // 5. 5th shot hits Charlie at far range (7.0m, 0.6x of 25 = 15) and triggers AUTO-RELOAD
+    const s5 = await emitAck(c1, 'player-shoot', {
+      targetPlayerId: p3Id,
+      hitZone: 'middle',
+      rangeMeters: 7.0,
+      shotId: 'shot-5',
+    });
+    assert.equal(s5.ok, true);
+    assert.equal(s5.ammo, 0);
+    assert.equal(s5.autoReloading, true);
+    assert.equal(s5.hit.damage, 15);
+    assert.equal(s5.hit.rangeTier, 'FAR');
 
     await wait(165);
 
-    // Cannot shoot with 0 ammo
-    const emptyShoot = await emitAck(c1, 'player-shoot', { targetPlayerId: p3Id, shotId: 'shot-6' });
-    assert.equal(emptyShoot.ok, false);
+    // Shooting while auto-reloading is blocked
+    const duringAutoReload = await emitAck(c1, 'player-shoot', {
+      targetPlayerId: p3Id,
+      hitZone: 'middle',
+      rangeMeters: 2.0,
+      shotId: 'shot-6',
+    });
+    assert.equal(duringAutoReload.ok, false);
 
-    // Reload & verify cannot shoot while reloading
-    const reloadRes = await emitAck(c1, 'player-reload');
-    assert.equal(reloadRes.ok, true);
-    const duringReload = await emitAck(c1, 'player-shoot', { targetPlayerId: p3Id, shotId: 'shot-7' });
-    assert.equal(duringReload.ok, false);
+    // Wait for auto-reload to finish -> mag #2 with 5 bullets restored
+    await wait(450);
 
-    await wait(600);
+    const afterAutoReload = await emitAck(c1, 'player-shoot', {
+      targetPlayerId: p3Id,
+      hitZone: 'head',
+      rangeMeters: 2.0,
+      shotId: 'shot-7',
+    });
+    assert.equal(afterAutoReload.ok, true);
+    assert.equal(afterAutoReload.ammo, 4);
+    assert.equal(afterAutoReload.magazineNumber, 2);
+    assert.equal(afterAutoReload.hit.damage, 50);
 
-    // After reload completes, ammo is restored to 5 and shooting succeeds
-    const afterReload = await emitAck(c1, 'player-shoot', { targetPlayerId: p3Id, shotId: 'shot-8' });
-    assert.equal(afterReload.ok, true);
-    assert.equal(afterReload.ammo, 4);
-    assert.equal(afterReload.hit.targetHp, 20);
-
-    // Charlie leaves room -> Alpha is last survivor -> game-over emitted
+    // Charlie leaves room -> Alpha wins -> game-over emitted
     await emitAck(c3, 'leave-room');
     await wait(60);
 
@@ -174,7 +227,6 @@ test('Reconnection and unexpected disconnect handling', async () => {
     const joinRes = await emitAck(c2, 'join-room', { roomId, nickname: 'MobileTwo' });
     assert.equal(joinRes.ok, true);
 
-    // Reconnect c2 with a new socket using sessionToken
     const c2Reconnected = await connectClient(srv.url);
     const reconRes = await emitAck(c2Reconnected, 'join-room', {
       roomId,

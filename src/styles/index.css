@@ -353,15 +353,31 @@ button {
 
 .hud-top-bar {
   display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hud-top-left {
+  display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  width: min(46vw, 300px);
+}
+
+.hud-top-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
 }
 
 .hud-top-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .hud-pill {
@@ -426,12 +442,33 @@ button {
 }
 
 .hud-ammo-panel {
-  background: rgba(6, 11, 28, 0.74);
+  background: rgba(6, 11, 28, 0.78);
   backdrop-filter: blur(8px);
-  border: 1px solid rgba(0, 240, 255, 0.3);
+  border: 1px solid rgba(0, 240, 255, 0.32);
   border-radius: 14px;
   padding: 8px 12px;
-  min-width: 102px;
+  min-width: 148px;
+}
+
+.mag-bar-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(15, 23, 42, 0.9);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 5px;
+}
+
+.mag-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #00f0ff, #38bdf8);
+  border-radius: 999px;
+  transition: width 0.1s linear;
+}
+
+.mag-bar-fill.reloading {
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+  animation: pulseOpacity 0.7s infinite;
 }
 
 .ammo-count {
@@ -519,11 +556,31 @@ button {
 .weapon-slot {
   position: absolute;
   left: 50%;
-  bottom: -6px;
+  bottom: -10px;
   transform: translateX(-50%);
   pointer-events: none;
   z-index: 3;
-  width: min(56vw, 240px);
+  width: min(26vw, 195px);
+}
+
+.rotate-banner {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  background: rgba(10, 17, 38, 0.9);
+  border: 1px solid var(--neon-cyan);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--neon-cyan);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
 }
 
 .weapon-body {
@@ -602,22 +659,38 @@ button {
   animation: floatUpFade 0.75s ease-out forwards;
 }
 
-/* Landscape adaptation */
+/* Landscape & portrait responsive tuning */
 @media (orientation: landscape) and (max-height: 520px) {
   .weapon-slot {
-    width: 170px;
-    bottom: -14px;
+    width: 156px;
+    bottom: -16px;
   }
   .fire-btn {
-    width: 74px;
-    height: 74px;
+    width: 78px;
+    height: 78px;
   }
   .reload-btn {
-    width: 50px;
-    height: 50px;
+    width: 52px;
+    height: 52px;
   }
   .hud-bottom-area {
-    min-height: 120px;
+    min-height: 112px;
+  }
+}
+
+@media (orientation: portrait) {
+  .hud-top-bar {
+    flex-direction: column;
+  }
+  .hud-top-left {
+    width: 100%;
+  }
+  .hud-top-right {
+    width: 100%;
+    align-items: flex-start;
+  }
+  .weapon-slot {
+    width: min(44vw, 190px);
   }
 }
 
