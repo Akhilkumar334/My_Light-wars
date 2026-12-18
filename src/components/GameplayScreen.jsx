@@ -40,12 +40,12 @@ export default function GameplayScreen() {
   const detectedRef = useRef([]);
   const lastSeenMapRef = useRef(new Map());
   const lockedMatchRef = useRef(null);
-  const aimPointRef = useRef({ x: 0, y: 0, initialized: false });
   const beamsRef = useRef([]);
   const particlesRef = useRef([]);
   const hitmarkerUntilRef = useRef(0);
   const lastDetectTsRef = useRef(0);
   const opponentsByMarkerRef = useRef(new Map());
+  const fallbackOpponentRef = useRef(null);
 
   // Hold-to-fire refs so interval always sees fresh authoritative player state
   const holdingFireRef = useRef(false);
@@ -71,17 +71,24 @@ export default function GameplayScreen() {
   );
   const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
   const [reloadProgress, setReloadProgress] = useState(0);
+  const [selectedOppIdx, setSelectedOppIdx] = useState(0);
+
+  const aliveOpponents = useMemo(() => {
+    if (!room?.players) return [];
+    return room.players.filter((p) => p.id !== playerId && p.alive && p.connected);
+  }, [room?.players, playerId]);
+
+  const fallbackOpponent =
+    aliveOpponents.length > 0 ? aliveOpponents[selectedOppIdx % aliveOpponents.length] : null;
+  fallbackOpponentRef.current = fallbackOpponent;
 
   const opponentsByMarkerId = useMemo(() => {
     const map = new Map();
-    if (!room?.players) return map;
-    for (const p of room.players) {
-      if (p.id !== playerId && p.alive && p.connected) {
-        map.set(Number(p.markerId), p);
-      }
+    for (const p of aliveOpponents) {
+      map.set(Number(p.markerId), p);
     }
     return map;
-  }, [room?.players, playerId]);
+  }, [aliveOpponents]);
 
   opponentsByMarkerRef.current = opponentsByMarkerId;
 
@@ -99,17 +106,7 @@ export default function GameplayScreen() {
     tryLockLandscape();
 
     const updateOrientation = () => {
-      const portrait = window.innerHeight > window.innerWidth;
-      setIsPortrait(portrait);
-      // Reset crosshair to center on orientation change
-      const canvas = canvasRef.current;
-      if (canvas) {
-        aimPointRef.current = {
-          x: (canvas.clientWidth || window.innerWidth) / 2,
-          y: (canvas.clientHeight || window.innerHeight) * 0.46,
-          initialized: true,
-        };
-      }
+      setIsPortrait(window.innerHeight > window.innerWidth);
     };
 
     window.addEventListener('resize', updateOrientation);
@@ -236,9 +233,6 @@ export default function GameplayScreen() {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
       }
-      if (!aimPointRef.current.initialized) {
-        aimPointRef.current = { x: w / 2, y: h * 0.46, initialized: true };
-      }
     };
 
     resizeCanvas();
@@ -264,10 +258,16 @@ export default function GameplayScreen() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, viewW, viewH);
 
-      // Run ArUco visual marker detection at ~12 FPS (~85ms)
+      // Run ArUco + Human/Device detection at ~12 FPS (~85ms)
       if (now - lastDetectTsRef.current >= 85 && video && video.readyState >= 2) {
         lastDetectTsRef.current = now;
-        const fresh = detectOpponentsInVideo(video, viewW, viewH, opponentsByMarkerRef.current);
+        const fresh = detectOpponentsInVideo(
+          video,
+          viewW,
+          viewH,
+          opponentsByMarkerRef.current,
+          fallbackOpponentRef.current
+        );
         const ts = Date.now();
         for (const t of fresh) {
           lastSeenMapRef.current.set(t.playerId, t);
@@ -275,7 +275,7 @@ export default function GameplayScreen() {
         const active = [];
         for (const [pid, item] of lastSeenMapRef.current.entries()) {
           const livePlayer = opponentsByMarkerRef.current.get(item.markerId);
-          if (!livePlayer || ts - item.detectedAt > 340) {
+          if (!livePlayer || ts - item.detectedAt > 360) {
             lastSeenMapRef.current.delete(pid);
           } else {
             active.push({ ...item, hp: livePlayer.hp, maxHp: livePlayer.maxHp });
@@ -285,8 +285,9 @@ export default function GameplayScreen() {
         setDetectedCount((prev) => (prev === active.length ? prev : active.length));
       }
 
-      const aimX = aimPointRef.current.x || viewW / 2;
-      const aimY = aimPointRef.current.y || viewH * 0.46;
+      // Fixed center aim (dot inside a circle)
+      const aimX = viewW / 2;
+      const aimY = viewH / 2;
       const lockedMatch = findTargetAtPoint(detectedRef.current, aimX, aimY);
       lockedMatchRef.current = lockedMatch;
 
@@ -390,13 +391,13 @@ export default function GameplayScreen() {
         ctx.restore();
       }
 
-      // 4. Draw aiming crosshair
+      // 4. Draw fixed center aiming reticle (dot inside a circle)
       const reticleColor = lockedMatch ? '#ff2e54' : '#00f0ff';
-      const radius = lockedMatch ? 19 : 16;
+      const radius = lockedMatch ? 21 : 17;
 
       ctx.save();
       ctx.strokeStyle = reticleColor;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.2;
       ctx.shadowColor = reticleColor;
       ctx.shadowBlur = 10;
 
@@ -404,22 +405,9 @@ export default function GameplayScreen() {
       ctx.arc(aimX, aimY, radius, 0, Math.PI * 2);
       ctx.stroke();
 
-      const gap = 7;
-      const tick = 9;
+      ctx.fillStyle = lockedMatch ? '#ff4d6d' : '#ffffff';
       ctx.beginPath();
-      ctx.moveTo(aimX - radius - tick, aimY);
-      ctx.lineTo(aimX - gap, aimY);
-      ctx.moveTo(aimX + gap, aimY);
-      ctx.lineTo(aimX + radius + tick, aimY);
-      ctx.moveTo(aimX, aimY - radius - tick);
-      ctx.lineTo(aimX, aimY - gap);
-      ctx.moveTo(aimX, aimY + gap);
-      ctx.lineTo(aimX, aimY + radius + tick);
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(aimX, aimY, 2.5, 0, Math.PI * 2);
+      ctx.arc(aimX, aimY, 3.6, 0, Math.PI * 2);
       ctx.fill();
 
       if (lockedMatch) {
@@ -461,24 +449,6 @@ export default function GameplayScreen() {
     };
   }, []);
 
-  const handleCanvasPointer = useCallback((e) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    // Directly aim wherever player taps/drags (allowing deliberate head, body, or low shots)
-    aimPointRef.current = { x, y, initialized: true };
-  }, []);
-
-  const recenterCrosshair = useCallback(() => {
-    const canvas = canvasRef.current;
-    const w = canvas?.clientWidth || window.innerWidth;
-    const h = canvas?.clientHeight || window.innerHeight;
-    aimPointRef.current = { x: w / 2, y: h * 0.46, initialized: true };
-  }, []);
-
   const fireOnce = useCallback(async () => {
     const player = currentPlayerRef.current;
     if (!player || !player.alive || roomStatusRef.current !== 'playing') return;
@@ -509,8 +479,8 @@ export default function GameplayScreen() {
     const canvas = canvasRef.current;
     const viewW = canvas?.clientWidth || window.innerWidth;
     const viewH = canvas?.clientHeight || window.innerHeight;
-    const aimX = aimPointRef.current.x || viewW / 2;
-    const aimY = aimPointRef.current.y || viewH * 0.46;
+    const aimX = viewW / 2;
+    const aimY = viewH / 2;
 
     const match = lockedMatchRef.current;
     const nowPerf = performance.now();
@@ -619,17 +589,8 @@ export default function GameplayScreen() {
       {/* Live local rear camera feed */}
       <video ref={videoRef} className="arena-video" playsInline muted autoPlay />
 
-      {/* AR Markers, Hit Zones, Crosshair, Beams & Sparks Canvas */}
-      <canvas
-        ref={canvasRef}
-        className="arena-canvas"
-        onPointerDown={handleCanvasPointer}
-        onPointerMove={(e) => {
-          if (e.buttons > 0 || e.pointerType === 'touch') {
-            handleCanvasPointer(e);
-          }
-        }}
-      />
+      {/* AR Markers, Hit Zones, Fixed Center Reticle, Beams & Sparks Canvas */}
+      <canvas ref={canvasRef} className="arena-canvas" />
 
       {/* Portrait Rotate Prompt (Non-blocking) */}
       {isPortrait && !rotateHintDismissed && (
@@ -752,14 +713,16 @@ export default function GameplayScreen() {
               >
                 ID #{currentPlayer?.markerId}
               </button>
-              <button
-                type="button"
-                className="hud-pill"
-                onClick={recenterCrosshair}
-                title="Center Crosshair"
-              >
-                Center Aim
-              </button>
+              {aliveOpponents.length > 1 && fallbackOpponent && (
+                <button
+                  type="button"
+                  className="hud-pill"
+                  onClick={() => setSelectedOppIdx((i) => (i + 1) % aliveOpponents.length)}
+                  title="Cycle Human-Vision Target"
+                >
+                  Target: {fallbackOpponent.nickname}
+                </button>
+              )}
               {availableCameras.length > 1 && (
                 <button type="button" className="hud-pill" onClick={switchCamera}>
                   Flip Cam
