@@ -277,37 +277,7 @@ export default function GameplayScreen() {
       const lockedMatch = findTargetAtPoint(detectedRef.current, aimX, aimY);
       lockedMatchRef.current = lockedMatch;
 
-      // 1. Draw clean opponent tag + HP bar (no intrusive colored zone boxes)
-      for (const target of detectedRef.current) {
-        const isTargetLocked = lockedMatch?.target.playerId === target.playerId;
-
-        const label = `${target.nickname} • ${target.rangeMeters}m • ${target.hp} HP`;
-        ctx.save();
-        ctx.font = '700 11px Inter, sans-serif';
-        const textW = ctx.measureText(label).width + 16;
-        const pillX = Math.max(8, Math.min(viewW - textW - 8, target.center.x - textW / 2));
-        const pillY = Math.max(46, target.bounds.y - 30);
-
-        ctx.fillStyle = 'rgba(4, 7, 18, 0.85)';
-        ctx.fillRect(pillX, pillY, textW, 22);
-        ctx.strokeStyle = isTargetLocked ? '#ff2e54' : '#00f0ff';
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(pillX, pillY, textW, 22);
-
-        ctx.fillStyle = '#f8fafc';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, pillX + textW / 2, pillY + 9);
-
-        const hpRatio = Math.max(0, Math.min(1, target.hp / (target.maxHp || 100)));
-        ctx.fillStyle = 'rgba(255,255,255,0.18)';
-        ctx.fillRect(pillX + 4, pillY + 17, textW - 8, 3);
-        ctx.fillStyle = hpRatio > 0.5 ? '#22c55e' : hpRatio > 0.25 ? '#f59e0b' : '#ff2e54';
-        ctx.fillRect(pillX + 4, pillY + 17, (textW - 8) * hpRatio, 3);
-        ctx.restore();
-      }
-
-      // 2. Draw active laser beams
+      // 1. Draw active laser beams
       beamsRef.current = beamsRef.current.filter((b) => now - b.createdAt < 140);
       for (const beam of beamsRef.current) {
         const alpha = 1 - (now - beam.createdAt) / 140;
@@ -366,17 +336,6 @@ export default function GameplayScreen() {
       ctx.beginPath();
       ctx.arc(aimX, aimY, 3.6, 0, Math.PI * 2);
       ctx.fill();
-
-      if (lockedMatch) {
-        ctx.font = '800 11px Inter, sans-serif';
-        ctx.fillStyle = lockedMatch.hitZone === 'head' ? '#facc15' : '#ff4d6d';
-        ctx.textAlign = 'center';
-        ctx.fillText(
-          `${lockedMatch.target.nickname.toUpperCase()} • ${lockedMatch.hitZone.toUpperCase()} (${lockedMatch.estimatedDamage} DMG • ${lockedMatch.rangeMeters}m)`,
-          aimX,
-          aimY + radius + 20
-        );
-      }
 
       if (now < hitmarkerUntilRef.current) {
         ctx.strokeStyle = '#ffffff';
@@ -607,16 +566,6 @@ export default function GameplayScreen() {
                   </>
                 )}
               </div>
-
-              <div
-                className="hud-pill"
-                style={{
-                  borderColor: detectedCount > 0 ? 'var(--danger)' : 'rgba(0,240,255,0.25)',
-                  color: detectedCount > 0 ? '#ff7a93' : 'var(--text-muted)',
-                }}
-              >
-                {detectedCount > 0 ? `RADAR: ${detectedCount} IN VIEW` : 'RADAR: SCANNING'}
-              </div>
             </div>
 
             <div className="hp-bar-container">
@@ -639,16 +588,6 @@ export default function GameplayScreen() {
                 <div className={`hp-bar-fill ${hpState}`} style={{ width: `${hpPct}%` }} />
               </div>
             </div>
-
-            {killFeed.length > 0 && (
-              <div className="kill-feed">
-                {killFeed.slice(0, 2).map((item) => (
-                  <div key={item.id} className={`kill-feed-item ${item.tone}`}>
-                    {item.text}
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
           {/* Top-Right: Compact Controls */}
