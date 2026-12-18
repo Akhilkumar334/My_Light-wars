@@ -121,7 +121,7 @@ io.on('connection', (socket) => {
   });
 });
 
-if (process.env.NODE_ENV === 'production' && fs.existsSync(DIST_DIR)) {
+if (fs.existsSync(DIST_DIR) && process.env.NODE_ENV !== 'development') {
   app.use(express.static(DIST_DIR));
   app.get('/{*splat}', (_req, res) => {
     res.sendFile(path.join(DIST_DIR, 'index.html'));
